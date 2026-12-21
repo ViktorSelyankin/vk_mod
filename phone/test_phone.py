@@ -1,3 +1,5 @@
+import tempfile
+import os
 import asyncio
 import json
 import unittest
@@ -7,6 +9,40 @@ import app
 
 
 class PhoneTest(unittest.TestCase):
+    @unittest.skipUnless(os.name=='nt','Windows DPAPI only')
+    def test_windows_dpapi(self):
+        raw = os.urandom(48)
+        blob = app.vault._crypt(raw,True)
+        self.assertNotEqual(blob,raw)
+        self.assertEqual(app.vault._crypt(blob,False),raw)
+
+    def test_vault(self):
+        def fake(data,protect):
+            return data[::-1]
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ,LOCALAPPDATA=directory), \
+                patch.object(app.vault,'_crypt',side_effect=fake), patch.object(app,'snapshot',new=AsyncMock(return_value={})), \
+                patch.object(app.subprocess,'Popen') as launch:
+            def action(name,**kw):
+                return asyncio.run(app.command(dict(action=name,**kw)))
+            key='sk-example-only'
+            self.assertFalse(action('saved_info')['saved'])
+            action('save',tid='tunnel_example',key=key)
+            self.assertNotIn(key.encode(),app.vault.path().read_bytes())
+            with patch.object(app.vault,'_crypt',side_effect=OSError):
+                self.assertIn('error',action('save',tid='tunnel_example',key='sk-replacement'))
+            self.assertEqual(app.vault.load()[1],key)
+            action('save',tid='tunnel_example',key='sk-replacement')
+            self.assertEqual(action('saved_info'),{'saved':True})
+            app.target='192.168.1.1:12345'
+            result=action('use_saved')
+            self.assertNotIn('sk-replacement',str(result))
+            self.assertEqual(launch.call_args.kwargs['env']['CONTROL_PLANE_API_KEY'],'sk-replacement')
+            app.tunnel=None
+            action('forget')
+            self.assertFalse(action('saved_info')['saved'])
+            self.assertIn('error',action('use_saved'))
+            launch.assert_called_once()
+
     def setUp(self):
         app.origin = 'http://127.0.0.1:16789'
         app.closing = False

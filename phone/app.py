@@ -1,6 +1,7 @@
 """VK Phone. One interactive session, loopback only."""
 import asyncio
 import controls
+import vault
 import ipaddress
 import os
 from pathlib import Path
@@ -164,6 +165,17 @@ async def command(d):
         return {'message':await shutdown()}
     if closing:
         raise ValueError
+    if action in ('saved_info','save','forget'):
+        try:
+            if action=='saved_info':
+                return {'saved':vault.path().is_file()}
+            if action=='forget':
+                vault.path().unlink(missing_ok=True)
+                return {'message':'Сохранённые данные удалены. Активный туннель работает до завершения сеанса.'}
+            vault.save(d['tid'],d['key'])
+            return {'message':'Данные сохранены для вашей учётной записи Windows. Подключите телефон и включите туннель.'}
+        except OSError:
+            return {'error':'Хранилище Windows недоступно. Проверьте права на папку профиля.'}
     if action == 'pending':
         return {'job':controls.current()}
     if action in ('approve','reject','local'):
@@ -186,13 +198,20 @@ async def command(d):
         if await adb('-s',addr,'get-state') != 'device':
             raise RuntimeError('Телефон недоступен.')
         target = addr
-    elif action == 'tunnel' and target:
+    elif action in ('tunnel','use_saved'):
+        if not target:
+            raise RuntimeError('Сначала подключите телефон.')
         if tunnel and tunnel.poll() is None:
             raise RuntimeError('Клиент уже запущен.')
-        if not re.fullmatch('tunnel_[a-zA-Z0-9_-]{6,128}',d['tid']) or not d['key'].startswith('sk-'):
-            raise ValueError
-        env = dict(os.environ, CONTROL_PLANE_API_KEY=d['key'],
-                   CONTROL_PLANE_TUNNEL_ID=d['tid'], MCP_SERVER_URL=origin+ROUTE,
+        if action=='use_saved':
+            try:
+                tid,key = vault.load()
+            except (OSError,ValueError,TypeError):
+                return {'error':'Не удалось прочитать данные. Введите и сохраните их заново.'}
+        else:
+            tid,key = vault.valid(d['tid'],d['key'])
+        env = dict(os.environ, CONTROL_PLANE_API_KEY=key,
+                   CONTROL_PLANE_TUNNEL_ID=tid, MCP_SERVER_URL=origin+ROUTE,
                    HEALTH_LISTEN_ADDR='127.0.0.1:0')
         tunnel = subprocess.Popen([str(CLIENT),'run'],env=env,cwd=ROOT,
                                   stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,

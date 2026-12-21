@@ -4,7 +4,7 @@
 *{box-sizing:border-box}body{margin:0 auto;padding:36px 20px;max-width:970px;background:#eff3f9;color:#142744;font:16px/1.5 "Segoe UI",sans-serif}header,footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}strong{background:#1766db;color:white;border-radius:12px;padding:8px 11px;margin-right:10px}main{display:grid;grid-template-columns:1.15fr 1fr;gap:18px;margin:26px 0}article,aside{background:white;border-radius:18px;padding:23px;border:1px solid #dfe7f3}aside{background:#122644;color:#eff8ff}h1{font-size:30px;margin:26px 0 0}h2{font-size:19px;margin:0 0 10px}p,small{color:#516481}summary{cursor:pointer;color:#1158bf}input,button{padding:12px;border-radius:9px;font:inherit;width:100%;margin:5px 0 10px;border:1px solid #bfcee4}button{background:#155fcc;color:white;font-weight:600;cursor:pointer;border:none}button:disabled{opacity:.55}header button{width:auto;color:#ac213c;background:#ffe5ec;margin:0}label{font-size:14px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:15px/1.7 Consolas,monospace;color:#91ecd8}aside p{color:#c3d4ef}hr{border:0;border-top:1px solid #e1e9f4;margin:22px 0}aside button{background:#284975} @media(max-width:700px){main{grid-template-columns:1fr}}
 select{display:block;width:100%;padding:12px;border-radius:8px;font:inherit;margin:8px 0 14px}#job{overflow-wrap:anywhere;white-space:pre-wrap}#result{max-height:300px;overflow:auto}[data-a=approve]{background:#08775f}[data-a=reject]{background:#962e48}</style>
 <header><div><strong>VK</strong> Phone &nbsp; / &nbsp; vk_mod</div><button data-a="stop">Завершить сеанс</button></header>
-<h1>Диагностика телефона</h1><p>Версия 0.2 · Изменения требуют подтверждения на ПК</p>
+<h1>Диагностика телефона</h1><p>Версия 0.2.1 · Изменения требуют подтверждения на ПК</p>
 <main><article><h2>1. Беспроводная отладка</h2>
 <details><summary>Первое подключение по коду</summary>
 <p>Откройте на телефоне «Подключить устройство с помощью кода».</p>
@@ -15,10 +15,15 @@ select{display:block;width:100%;padding:12px;border-radius:8px;font:inherit;marg
 <label>Адрес телефона<input id="connect" placeholder="192.168.1.15:42791"></label>
 <button data-a="connect">Подключить телефон</button>
 <hr><h2>2. Туннель OpenAI</h2>
+<div id="stored" hidden><p>Ключ и Tunnel ID сохранены в Windows.</p>
+<button data-a="use_saved">Подключить с сохранённым ключом</button>
+<button data-a="forget" style="background:#ffe5ec;color:#962e48">Удалить сохранённые данные</button></div>
+<details id="credentials" open><summary>Ввести или заменить данные</summary>
 <label>Идентификатор VK Phone<input id="tid" placeholder="tunnel_…" autocomplete="off"></label>
 <label>Ключ с правами Tunnels Read и Use<input type="password" id="key" autocomplete="off" placeholder="sk-…"></label>
-<button data-a="tunnel">Включить доступ через MCP</button>
-<small>Ключ используется в текущем сеансе. Не отправляйте его в чат.</small></article>
+<button data-a="save">Сохранить в Windows</button>
+<button data-a="tunnel" style="background:#284975">Подключить без сохранения</button>
+<small>Сохранение действует для текущего пользователя Windows. Не отправляйте ключ в чат.</small></details></article>
 <aside><h2>Проверка соединения</h2><pre aria-live="polite" id="result">Ожидание телефона</pre>
 <button data-a="status">Обновить сводку</button>
 <p>После запуска клиента проверьте соединение командой vk_phone_status в чате. Статус процесса сам по себе не подтверждает связь.</p>
@@ -45,6 +50,13 @@ select{display:block;width:100%;padding:12px;border-radius:8px;font:inherit;marg
 <script>
 const session=location.hash.slice(1), el=id=>document.getElementById(id), buttons=document.querySelectorAll('button')
 history.replaceState(null,'','/')
+async function refreshVault(){
+ try{
+  const info=await post({action:'saved_info'})
+  el('stored').hidden=!info.saved
+  el('credentials').open=!info.saved
+ }catch{}
+}
 let stopped=false, busy=false, job=null
 const hints={launch:'Имя пакета',stop_app:'Имя пакета',uninstall:'Имя пакета',install:'Имя APK в Send, например VK.apk',push:'Имя файла в Send',pull:'Путь в общей памяти, например DCIM/Camera/test.jpg'}
 el('op').onchange=()=>{
@@ -68,6 +80,7 @@ async function poll(){
   el('job').textContent=job?[job.title,job.value,'Запрос действует 2 минуты.'].join('\n'):'Нет ожидающих запросов'
  }catch{el('review').hidden=true;el('job').textContent='Нет связи с панелью.'}
 }
+refreshVault()
 setInterval(poll,2500)
 function authorize(op,value,title,remote){
  if(op==='uninstall')return prompt('Удаление '+value+' вместе с данными основного пользователя. Для подтверждения введите полное имя пакета.')===value && value.length>0
@@ -75,6 +88,8 @@ function authorize(op,value,title,remote){
 }
 for(const button of buttons)button.onclick=async()=>{
  const action=button.dataset.a, data={action}
+ if(action==='forget'&&!confirm('Удалить Tunnel ID и ключ с этого ПК? Активный туннель продолжит работу.'))return
+ if(action==='save'&&!el('stored').hidden&&!confirm('Заменить сохранённые Tunnel ID и ключ?'))return
  if(action==='local'){
   data.op=el('op').value;data.value=el('value').value.trim()
   if(!authorize(data.op,data.value,el('op').selectedOptions[0].textContent,false))return
@@ -87,11 +102,15 @@ for(const button of buttons)button.onclick=async()=>{
  busy=true
  if(['pair','connect'].includes(action))data.address=el(action).value.trim()
  if(action==='pair'){data.pin=el('pin').value;el('pin').value=''}
- if(action==='tunnel'){data.tid=el('tid').value.trim();data.key=el('key').value.trim();el('key').value=''}
+ if(action==='tunnel'||action==='save'){data.tid=el('tid').value.trim();data.key=el('key').value.trim();el('key').value=''}
  buttons.forEach(b=>b.disabled=true)
  el('result').textContent='Проверяем…'
  try{
  const x=await post(data)
+ if((action==='save'||action==='forget')&&x.message){
+  el('tid').value='';el('key').value=''
+  await refreshVault()
+ }
  const labels={status:'Телефон',model:'Модель',android_api:'Android API',abi:'Архитектура',vk_build:'Сборка VK',vk_version:'Версия VK',vk_running:'Процесс VK',client:'Клиент туннеля'}
  el('result').textContent=x.message||x.error||(['local','approve','reject'].includes(action)?JSON.stringify(x,null,2):null)||Object.entries(x).map(([k,v])=>labels[k]+' · '+(v===true?'запущен':v===false?'остановлен':v??'нет данных')).join('\n')
  stopped=action==='stop'&&!!x.message
