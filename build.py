@@ -15,12 +15,15 @@ def replace(buf, pos, before, after):
         raise ValueError(f'Unexpected bytes at {pos}')
     buf[pos:pos+len(old)] = new
 
-def telemetry(buf):
+EXTRA = {'enableActivityAutoTracking','initWebViewReporting','putAppEnvironmentValue',
+         'putErrorEnvironmentValue','setUserProfileID','setLocation'}
+
+def telemetry(buf, panel=False):
     dex = Dex(buf)
     targets = {'Lcom/my/tracker/MyTracker;', 'Lio/appmetrica/analytics/AppMetrica;'}
     count = 0
     for (cls, method, proto), off, _, _ in dex.defined(lambda c,f:c in targets):
-        if not method.startswith(('track','report','pauseSession','resumeSession','sendEventsBuffer')):
+        if not (panel and method in EXTRA) and not method.startswith(('track','report','pauseSession','resumeSession','sendEventsBuffer')):
             continue
         _,_,_,tries,_,units = struct.unpack_from('<HHHHII',buf,off)
         if tries or proto[0]!='V':
@@ -63,26 +66,33 @@ def colors(buf):
         replace(buf,pos+12,old+'ff','000000ff')
     return buf
 
-def build(source, output, reset):
+def build(source, output, reset, panel=False):
     if hashlib.sha256(source.read_bytes()).hexdigest()!=SHA:
         raise ValueError('Expected VK 10.3 build 63231 with matching SHA-256')
+    if panel and reset:
+        raise ValueError('Panel build keeps the original audio restriction logic')
+    patches = {}
+    if panel:
+        from mod_build import compile_mod
+        with zipfile.ZipFile(source) as apk:
+            patches = compile_mod(apk)
     count = 0
     with zipfile.ZipFile(source) as src, zipfile.ZipFile(output,'x') as dst:
         for info in src.infolist():
             name = info.filename
             if name.startswith('META-INF/') and name.upper().endswith(('.RSA','.SF','.DSA','.EC','/MANIFEST.MF')):
                 continue
-            data = bytearray(src.read(info))
+            data = bytearray(patches[name] if name in patches else src.read(info))
             if name == 'AndroidManifest.xml':
                 data = manifest.patch(data)
             elif name == 'resources.arsc':
                 data = colors(data)
             elif name in ('classes.dex','classes11.dex'):
-                data,n = telemetry(data)
+                data,n = telemetry(data,panel)
                 count += n
-            elif name == 'classes6.dex':
+            elif not panel and name == 'classes6.dex':
                 data = feed(data)
-            elif name == 'classes12.dex':
+            elif not panel and name == 'classes12.dex':
                 data = legacy(data,reset)
             info.extra = b''
             if info.compress_type == zipfile.ZIP_STORED:
@@ -90,7 +100,9 @@ def build(source, output, reset):
                 pad = -(dst.fp.tell()+30+len(name.encode())+4)%alignment
                 info.extra = struct.pack('<HH',0xcafe,pad)+bytes(pad)
             dst.writestr(info,data,compresslevel=3)
-    if count != 38:
+        if panel:
+            dst.writestr('classes22.dex',patches['classes22.dex'],compress_type=zipfile.ZIP_DEFLATED)
+    if count != (44 if panel else 38):
         raise ValueError(f'Unexpected number of telemetry methods: {count}')
     print('Modified',count,'SDK methods. Local history reset:',reset)
 
@@ -99,5 +111,6 @@ if __name__ == '__main__':
     args.add_argument('source',type=Path)
     args.add_argument('output',type=Path)
     args.add_argument('--reset-local-history',action='store_true')
+    args.add_argument('--panel', action='store_true')
     opt = args.parse_args()
-    build(opt.source,opt.output,opt.reset_local_history)
+    build(opt.source,opt.output,opt.reset_local_history,opt.panel)
