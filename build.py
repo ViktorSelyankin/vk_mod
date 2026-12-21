@@ -30,7 +30,7 @@ def telemetry(buf):
         count += 1
     return dex.finish(), count
 
-def feed(buf):
+def feed(buf, settings=False):
     # NewsfeedItemMapper.c: replace matched block handlers with null
     # (the same result as unsupported item types). Leave other cases intact.
     for start,end,expected in [
@@ -39,6 +39,9 @@ def feed(buf):
         (4908388,4908402,'1f01e904'), # promo button
         (4909170,4909188,'54027c4e'), # group suggestions
     ]:
+        if settings and start in (4903208, 4909170):
+            replace(buf, start, expected, expected)
+            continue
         replace(buf,start,expected,'12011101')
         buf[start+4:end] = bytes(end-start-4)
     return Dex(buf).finish()
@@ -63,7 +66,7 @@ def colors(buf):
         replace(buf,pos+12,old+'ff','000000ff')
     return buf
 
-def build(source, output, reset):
+def build(source, output, reset, settings=False):
     if hashlib.sha256(source.read_bytes()).hexdigest()!=SHA:
         raise ValueError('Expected VK 10.3 build 63231 with matching SHA-256')
     count = 0
@@ -74,14 +77,17 @@ def build(source, output, reset):
                 continue
             data = bytearray(src.read(info))
             if name == 'AndroidManifest.xml':
-                data = manifest.patch(data)
+                data = manifest.patch(data, settings)
             elif name == 'resources.arsc':
                 data = colors(data)
             elif name in ('classes.dex','classes11.dex'):
                 data,n = telemetry(data)
                 count += n
             elif name == 'classes6.dex':
-                data = feed(data)
+                data = feed(data, settings)
+                if settings:
+                    from settings import compile_mod
+                    data, ui = compile_mod(data)
             elif name == 'classes12.dex':
                 data = legacy(data,reset)
             info.extra = b''
@@ -90,6 +96,8 @@ def build(source, output, reset):
                 pad = -(dst.fp.tell()+30+len(name.encode())+4)%alignment
                 info.extra = struct.pack('<HH',0xcafe,pad)+bytes(pad)
             dst.writestr(info,data,compresslevel=3)
+        if settings:
+            dst.writestr('classes22.dex', ui, compress_type=zipfile.ZIP_DEFLATED)
     if count != 38:
         raise ValueError(f'Unexpected number of telemetry methods: {count}')
     print('Modified',count,'SDK methods. Local history reset:',reset)
@@ -99,5 +107,6 @@ if __name__ == '__main__':
     args.add_argument('source',type=Path)
     args.add_argument('output',type=Path)
     args.add_argument('--reset-local-history',action='store_true')
+    args.add_argument('--settings',action='store_true')
     opt = args.parse_args()
-    build(opt.source,opt.output,opt.reset_local_history)
+    build(opt.source,opt.output,opt.reset_local_history,opt.settings)
