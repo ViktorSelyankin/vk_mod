@@ -12,7 +12,7 @@ py -3.12 -m venv .venv || goto fail
 goto ready
 :conda
 if exist ".vk-conda\python.exe" goto ready
-"%CONDA_BIN%" create --yes --prefix "%CD%\.vk-conda" python=3.12 pip || goto fail
+"%CONDA_BIN%" create --yes --override-channels --channel https://conda.anaconda.org/conda-forge --prefix "%CD%\.vk-conda" python=3.12 pip || goto fail
 :ready
 call Runtime.cmd || goto fail
 "%VK_PY%" -m pip install mcp==1.30.0 || goto fail
