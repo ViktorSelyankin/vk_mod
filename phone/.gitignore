@@ -1,0 +1,7 @@
+.venv/
+platform-tools/
+*.exe
+*.dll
+*.log
+.env*
+__pycache__/

@@ -1,0 +1,6 @@
+{
+  "name": "vk-phone",
+  "version": "0.1.0",
+  "description": "Диагностика Android и приложения ВКонтакте для проекта vk_mod через MCP VK Phone.",
+  "skills": "./skills/"
+}
