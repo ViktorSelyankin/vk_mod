@@ -1,0 +1,11 @@
+*.apk
+*.idsig
+*.jks
+*.keystore
+*.p12
+*.zip
+*.7z*
+__pycache__/
+out/
+*.dex
+.env
