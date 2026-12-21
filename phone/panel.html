@@ -4,7 +4,7 @@
 *{box-sizing:border-box}body{margin:0 auto;padding:36px 20px;max-width:970px;background:#eff3f9;color:#142744;font:16px/1.5 "Segoe UI",sans-serif}header,footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}strong{background:#1766db;color:white;border-radius:12px;padding:8px 11px;margin-right:10px}main{display:grid;grid-template-columns:1.15fr 1fr;gap:18px;margin:26px 0}article,aside{background:white;border-radius:18px;padding:23px;border:1px solid #dfe7f3}aside{background:#122644;color:#eff8ff}h1{font-size:30px;margin:26px 0 0}h2{font-size:19px;margin:0 0 10px}p,small{color:#516481}summary{cursor:pointer;color:#1158bf}input,button{padding:12px;border-radius:9px;font:inherit;width:100%;margin:5px 0 10px;border:1px solid #bfcee4}button{background:#155fcc;color:white;font-weight:600;cursor:pointer;border:none}button:disabled{opacity:.55}header button{width:auto;color:#ac213c;background:#ffe5ec;margin:0}label{font-size:14px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:15px/1.7 Consolas,monospace;color:#91ecd8}aside p{color:#c3d4ef}hr{border:0;border-top:1px solid #e1e9f4;margin:22px 0}aside button{background:#284975} @media(max-width:700px){main{grid-template-columns:1fr}}
 select{display:block;width:100%;padding:12px;border-radius:8px;font:inherit;margin:8px 0 14px}#job{overflow-wrap:anywhere;white-space:pre-wrap}#result{max-height:300px;overflow:auto}[data-a=approve]{background:#08775f}[data-a=reject]{background:#962e48}</style>
 <header><div><strong>VK</strong> Phone &nbsp; / &nbsp; vk_mod</div><button data-a="stop">Завершить сеанс</button></header>
-<h1>Диагностика телефона</h1><p>Версия 0.2.1 · Изменения требуют подтверждения на ПК</p>
+<h1>Диагностика телефона</h1><p>Версия 0.2.2 · Изменения требуют подтверждения на ПК</p>
 <main><article><h2>1. Беспроводная отладка</h2>
 <details><summary>Первое подключение по коду</summary>
 <p>Откройте на телефоне «Подключить устройство с помощью кода».</p>
@@ -26,7 +26,8 @@ select{display:block;width:100%;padding:12px;border-radius:8px;font:inherit;marg
 <small>Сохранение действует для текущего пользователя Windows. Не отправляйте ключ в чат.</small></details></article>
 <aside><h2>Проверка соединения</h2><pre aria-live="polite" id="result">Ожидание телефона</pre>
 <button data-a="status">Обновить сводку</button>
-<p>После запуска клиента проверьте соединение командой vk_phone_status в чате. Статус процесса сам по себе не подтверждает связь.</p>
+<button data-a="diagnose">Проверить MCP и туннель</button>
+<p>Сравните счётчик tools/list до и после обновления инструментов в Codex. Самопроверка в него не входит.</p>
 <hr><h2>Запрос из чата</h2>
 <p id="job" aria-live="polite">Нет ожидающих запросов</p>
 <div id="review" hidden><button data-a="approve">Разрешить один раз</button><button data-a="reject">Отклонить</button></div>
@@ -112,7 +113,7 @@ for(const button of buttons)button.onclick=async()=>{
   await refreshVault()
  }
  const labels={status:'Телефон',model:'Модель',android_api:'Android API',abi:'Архитектура',vk_build:'Сборка VK',vk_version:'Версия VK',vk_running:'Процесс VK',client:'Клиент туннеля'}
- el('result').textContent=x.message||x.error||(['local','approve','reject'].includes(action)?JSON.stringify(x,null,2):null)||Object.entries(x).map(([k,v])=>labels[k]+' · '+(v===true?'запущен':v===false?'остановлен':v??'нет данных')).join('\n')
+ el('result').textContent=x.message||x.error||(['local','approve','reject'].includes(action)?JSON.stringify(x,null,2):null)||Object.entries(x).map(([k,v])=>(labels[k]||k)+' · '+(v===true?'запущен':v===false?'остановлен':v??'нет данных')).join('\n')
  stopped=action==='stop'&&!!x.message
  }catch{el('result').textContent='Панель недоступна. Откройте приватную ссылку из консоли.'}
  finally{busy=false;buttons.forEach(b=>b.disabled=stopped);el('review').hidden=true;poll()}

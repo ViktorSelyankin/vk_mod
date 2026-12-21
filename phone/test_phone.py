@@ -9,6 +9,25 @@ import app
 
 
 class PhoneTest(unittest.TestCase):
+    def test_diagnostics(self):
+        data = {'schema_version':1,'ready':True,'components':{
+            'control-plane':{'status':'degraded','state':'backoff','reason_code':'network_error',
+                             'details':{'consecutive_failures':5,'url':'secret-url'}}}}
+        report=app.diagnostics.summary(data)
+        self.assertIn('network_error',report['Связь с OpenAI'])
+        self.assertNotIn('secret-url',str(report))
+        self.assertEqual(report['Ошибок подряд'],5)
+        app.diagnostics.reset()
+        with TestClient(app.diagnostics.observe(app.FastMCP('Test',host='127.0.0.1',streamable_http_path=app.ROUTE,stateless_http=True,json_response=True).streamable_http_app(),app.ROUTE),
+                        base_url=app.origin) as c:
+            headers={'Accept':'application/json, text/event-stream'}
+            query=dict(jsonrpc='2.0',id=1,method='tools/list',params={})
+            c.post(app.ROUTE,headers={**headers,'X-VK-Selftest':'1'},json=query)
+            self.assertFalse(app.diagnostics.seen)
+            c.post(app.ROUTE,headers=headers,json=query)
+            self.assertEqual(app.diagnostics.seen['tools/list'],(1,200))
+        app.diagnostics.reset()
+
     @unittest.skipUnless(os.name=='nt','Windows DPAPI only')
     def test_windows_dpapi(self):
         raw = os.urandom(48)

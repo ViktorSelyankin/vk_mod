@@ -1,6 +1,8 @@
 """VK Phone. One interactive session, loopback only."""
 import asyncio
+import logging
 import controls
+import diagnostics
 import vault
 import ipaddress
 import os
@@ -111,7 +113,7 @@ async def vk_exit_reasons() -> dict:
         return {'reason_codes':codes[:8], 'status':'ok' if codes else 'no_matching_records'}
 
 
-@mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True))
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=False, idempotentHint=False))
 async def phone_request(action: controls.Action, value: str = '') -> dict:
     """Queue one operation for local approval. Packages, boot_status and preflight need no value. Preflight reports the foreground package ID, build, debuggable flag, VK package presence and free space.
     Launch, stop_app and uninstall use a package ID. Install takes an APK filename
@@ -126,7 +128,7 @@ async def phone_request(action: controls.Action, value: str = '') -> dict:
             return {'status':'invalid_request_or_missing_file'}
 
 
-@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False, destructiveHint=False))
 async def phone_result(request_id: str) -> dict:
     """Read the result of a specific phone_request in this session."""
     async with lock:
@@ -148,6 +150,7 @@ async def shutdown():
             tunnel.kill()
             tunnel.wait()
     tunnel = None
+    diagnostics.reset()
     old, target = target, None
     if old:
         try:
@@ -165,6 +168,8 @@ async def command(d):
         return {'message':await shutdown()}
     if closing:
         raise ValueError
+    if action=='diagnose':
+        return await diagnostics.check(origin,ROUTE,tunnel)
     if action in ('saved_info','save','forget'):
         try:
             if action=='saved_info':
@@ -212,7 +217,7 @@ async def command(d):
             tid,key = vault.valid(d['tid'],d['key'])
         env = dict(os.environ, CONTROL_PLANE_API_KEY=key,
                    CONTROL_PLANE_TUNNEL_ID=tid, MCP_SERVER_URL=origin+ROUTE,
-                   HEALTH_LISTEN_ADDR='127.0.0.1:0')
+                   HEALTH_LISTEN_ADDR='127.0.0.1:0', HEALTH_URL_FILE=diagnostics.start())
         tunnel = subprocess.Popen([str(CLIENT),'run'],env=env,cwd=ROOT,
                                   stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
                                   stderr=subprocess.DEVNULL)
@@ -251,11 +256,12 @@ async def panel(request):
 
 
 async def main():
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     global server, origin
     with socket.socket() as sock:
         sock.bind(('127.0.0.1',0))
         origin = 'http://127.0.0.1:'+str(sock.getsockname()[1])
-        server = uvicorn.Server(uvicorn.Config(mcp.streamable_http_app(),
+        server = uvicorn.Server(uvicorn.Config(diagnostics.observe(mcp.streamable_http_app(), ROUTE),
             access_log=False,proxy_headers=False,log_level='warning'))
         async def launch():
             while not server.started:
