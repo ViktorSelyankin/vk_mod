@@ -2,9 +2,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>VK Phone · Диагностика</title>
 <style>
 *{box-sizing:border-box}body{margin:0 auto;padding:36px 20px;max-width:970px;background:#eff3f9;color:#142744;font:16px/1.5 "Segoe UI",sans-serif}header,footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}strong{background:#1766db;color:white;border-radius:12px;padding:8px 11px;margin-right:10px}main{display:grid;grid-template-columns:1.15fr 1fr;gap:18px;margin:26px 0}article,aside{background:white;border-radius:18px;padding:23px;border:1px solid #dfe7f3}aside{background:#122644;color:#eff8ff}h1{font-size:30px;margin:26px 0 0}h2{font-size:19px;margin:0 0 10px}p,small{color:#516481}summary{cursor:pointer;color:#1158bf}input,button{padding:12px;border-radius:9px;font:inherit;width:100%;margin:5px 0 10px;border:1px solid #bfcee4}button{background:#155fcc;color:white;font-weight:600;cursor:pointer;border:none}button:disabled{opacity:.55}header button{width:auto;color:#ac213c;background:#ffe5ec;margin:0}label{font-size:14px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:15px/1.7 Consolas,monospace;color:#91ecd8}aside p{color:#c3d4ef}hr{border:0;border-top:1px solid #e1e9f4;margin:22px 0}aside button{background:#284975} @media(max-width:700px){main{grid-template-columns:1fr}}
-</style>
+select{display:block;width:100%;padding:12px;border-radius:8px;font:inherit;margin:8px 0 14px}#job{overflow-wrap:anywhere;white-space:pre-wrap}#result{max-height:300px;overflow:auto}[data-a=approve]{background:#08775f}[data-a=reject]{background:#962e48}</style>
 <header><div><strong>VK</strong> Phone &nbsp; / &nbsp; vk_mod</div><button data-a="stop">Завершить сеанс</button></header>
-<h1>Диагностика телефона</h1><p>Только чтение · Доступ действует до завершения сеанса</p>
+<h1>Диагностика телефона</h1><p>Версия 0.2 · Изменения требуют подтверждения на ПК</p>
 <main><article><h2>1. Беспроводная отладка</h2>
 <details><summary>Первое подключение по коду</summary>
 <p>Откройте на телефоне «Подключить устройство с помощью кода».</p>
@@ -22,27 +22,80 @@
 <aside><h2>Проверка соединения</h2><pre aria-live="polite" id="result">Ожидание телефона</pre>
 <button data-a="status">Обновить сводку</button>
 <p>После запуска клиента проверьте соединение командой vk_phone_status в чате. Статус процесса сам по себе не подтверждает связь.</p>
-<p>Удалённо доступны только сводка устройства и коды завершения VK. Приложение с другой подписью и оригинал могут иметь одинаковый номер сборки.</p></aside></main>
+<hr><h2>Запрос из чата</h2>
+<p id="job" aria-live="polite">Нет ожидающих запросов</p>
+<div id="review" hidden><button data-a="approve">Разрешить один раз</button><button data-a="reject">Отклонить</button></div>
+<hr><h2>Управление на ПК</h2>
+<label>Действие<select id="op">
+<option value="preflight">Проверить открытое приложение и пакет VK</option>
+<option value="packages">Показать пользовательские пакеты</option>
+<option value="screen">Открыть экран в scrcpy</option>
+<option value="launch">Запустить приложение</option>
+<option value="stop_app">Принудительно остановить</option>
+<option value="install">Установить APK из Send</option>
+<option value="uninstall">Удалить приложение и его данные</option>
+<option value="push">Из Send в Download телефона</option>
+<option value="pull">С телефона в Received</option>
+<option value="boot_status">Прошивка, загрузчик и права ADB</option>
+</select></label>
+<label id="arg" hidden><span id="hint"></span><input id="value" autocomplete="off"></label>
+<button data-a="local">Выполнить на ПК</button>
+<p>Экран и файлы остаются на ПК. Список пакетов из запроса чата будет доступен через MCP после разрешения.</p></aside></main>
 <footer><small>Закрытие вкладки оставит сеанс активным. Используйте кнопку завершения или Ctrl+C в консоли.</small></footer>
 <script>
 const session=location.hash.slice(1), el=id=>document.getElementById(id), buttons=document.querySelectorAll('button')
 history.replaceState(null,'','/')
-let stopped=false
+let stopped=false, busy=false, job=null
+const hints={launch:'Имя пакета',stop_app:'Имя пакета',uninstall:'Имя пакета',install:'Имя APK в Send, например VK.apk',push:'Имя файла в Send',pull:'Путь в общей памяти, например DCIM/Camera/test.jpg'}
+el('op').onchange=()=>{
+ const hint=hints[el('op').value]
+ el('arg').hidden=!hint
+ el('hint').textContent=hint||''
+ el('value').value=''
+}
+async function post(data){
+ const r=await fetch('/',{method:'POST',headers:{'X-Session':session,'Content-Type':'application/json'},body:JSON.stringify(data)})
+ if(!r.ok)throw Error()
+ return r.json()
+}
+async function poll(){
+ if(stopped||busy)return
+ try{
+  const x=await post({action:'pending'})
+  if(stopped||busy)return
+  job=x.job
+  el('review').hidden=!job
+  el('job').textContent=job?[job.title,job.value,'Запрос действует 2 минуты.'].join('\n'):'Нет ожидающих запросов'
+ }catch{el('review').hidden=true;el('job').textContent='Нет связи с панелью.'}
+}
+setInterval(poll,2500)
+function authorize(op,value,title,remote){
+ if(op==='uninstall')return prompt('Удаление '+value+' вместе с данными основного пользователя. Для подтверждения введите полное имя пакета.')===value && value.length>0
+ return confirm((remote?'Результат будет доступен через MCP. ':'')+title+' '+value+'?')
+}
 for(const button of buttons)button.onclick=async()=>{
  const action=button.dataset.a, data={action}
+ if(action==='local'){
+  data.op=el('op').value;data.value=el('value').value.trim()
+  if(!authorize(data.op,data.value,el('op').selectedOptions[0].textContent,false))return
+ }
+ if(action==='approve'||action==='reject'){
+  if(!job)return
+  data.id=job.id
+  if(action==='approve'&&!authorize(job.op,job.value,job.title,true))return
+ }
+ busy=true
  if(['pair','connect'].includes(action))data.address=el(action).value.trim()
  if(action==='pair'){data.pin=el('pin').value;el('pin').value=''}
  if(action==='tunnel'){data.tid=el('tid').value.trim();data.key=el('key').value.trim();el('key').value=''}
  buttons.forEach(b=>b.disabled=true)
  el('result').textContent='Проверяем…'
  try{
- const r=await fetch('/',{method:'POST',headers:{'X-Session':session,'Content-Type':'application/json'},body:JSON.stringify(data)})
- if(!r.ok)throw Error()
- const x=await r.json()
+ const x=await post(data)
  const labels={status:'Телефон',model:'Модель',android_api:'Android API',abi:'Архитектура',vk_build:'Сборка VK',vk_version:'Версия VK',vk_running:'Процесс VK',client:'Клиент туннеля'}
- el('result').textContent=x.message||x.error||Object.entries(x).map(([k,v])=>labels[k]+' · '+(v===true?'запущен':v===false?'остановлен':v??'нет данных')).join('\n')
+ el('result').textContent=x.message||x.error||(['local','approve','reject'].includes(action)?JSON.stringify(x,null,2):null)||Object.entries(x).map(([k,v])=>labels[k]+' · '+(v===true?'запущен':v===false?'остановлен':v??'нет данных')).join('\n')
  stopped=action==='stop'&&!!x.message
  }catch{el('result').textContent='Панель недоступна. Откройте приватную ссылку из консоли.'}
- finally{buttons.forEach(b=>b.disabled=stopped)}
+ finally{busy=false;buttons.forEach(b=>b.disabled=stopped);el('review').hidden=true;poll()}
 }
 </script></html>

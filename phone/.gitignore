@@ -6,3 +6,6 @@ platform-tools/
 .env*
 __pycache__/
 .vk-conda/
+Send/
+Received/
+scrcpy-win*/

@@ -8,7 +8,7 @@ def download(url, digest=None):
     with urlopen(url, timeout=90) as response:
         data = response.read()
     if digest and sha256(data).hexdigest() != digest:
-        raise ValueError('Tunnel runtime checksum mismatch')
+        raise ValueError('Download checksum mismatch')
     return ZipFile(BytesIO(data))
 
 with download('https://github.com/openai/tunnel-client/releases/download/v0.0.23/'
@@ -20,3 +20,10 @@ with download('https://github.com/openai/tunnel-client/releases/download/v0.0.23
 with download('https://dl.google.com/android/repository/platform-tools-latest-windows.zip') as z:
     for name in ['adb.exe','AdbWinApi.dll','AdbWinUsbApi.dll','NOTICE.txt']:
         z.extract('platform-tools/'+name)
+
+with download('https://github.com/Genymobile/scrcpy/releases/download/v5.1/'
+              'scrcpy-win64-v5.1.zip',
+              'c605b06a5875f54dcceecc499dcee0eca0e3102ecfacf738660c12dbcbdc78d4') as z:
+    z.extractall()
+for folder in ('Send','Received'):
+    Path(folder).mkdir(exist_ok=True)

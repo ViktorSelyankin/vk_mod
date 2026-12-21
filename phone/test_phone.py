@@ -15,6 +15,22 @@ class PhoneTest(unittest.TestCase):
         app.server = Mock()
         app.lock = asyncio.Lock()
 
+    def test_preflight(self):
+        for current, expected in [('com.example.sova',False),('com.vkontakte.android',True)]:
+            adb = AsyncMock(side_effect=['mCurrentFocus=Window{ab u0 '+current+'/PrivateActivity}',
+                'package:com.vkontakte.android','flags=[ HAS_CODE ]\nversionCode=123 foo',
+                '/dev/test 90000 100 8192 2% /data'])
+            report = asyncio.run(app.controls.execute('preflight','',adb,'test'))
+            self.assertEqual(report['foreground_package'],current)
+            self.assertEqual(report['same_id_as_vk_mod'],expected)
+            self.assertFalse(report['foreground_debuggable'])
+            self.assertTrue(report['vk_package_user0'])
+            self.assertEqual(report['data_free_mib'],8)
+            self.assertNotIn('PrivateActivity',str(report))
+        report=asyncio.run(app.controls.execute('preflight','',AsyncMock(return_value=''),'test'))
+        self.assertIsNone(report['vk_package_user0'])
+        self.assertIsNone(report['foreground_package'])
+
     def test_address(self):
         for addr in ('127.0.0.1:5555','8.8.8.8:5555','192.168.1.1:99999',
                      '10.0.0.1:5555;dir','localhost:5555','10.0.0.1:80'):
@@ -45,7 +61,7 @@ class PhoneTest(unittest.TestCase):
             self.assertEqual(c.post('/',headers={**auth,'Origin':'https://example.org'}).status_code,403)
             self.assertNotIn(app.TOKEN,c.get('/').text)
             tools = rpc('tools/list',{})['tools']
-            self.assertEqual({t['name'] for t in tools},{'vk_phone_status','vk_exit_reasons'})
+            self.assertEqual({t['name'] for t in tools},{'vk_phone_status','vk_exit_reasons','phone_request','phone_result'})
             call = dict(name='vk_phone_status',arguments={})
             self.assertIn('offline',str(rpc('tools/call',call)))
             self.assertIn('message',action('pair',address=address,pin='123456'))
@@ -54,6 +70,35 @@ class PhoneTest(unittest.TestCase):
             self.assertIn('V2027',result)
             self.assertNotIn('secret',result)
             self.assertNotIn(address,result)
+            def queue(name,**kwargs):
+                answer = rpc('tools/call',dict(name=name,arguments=kwargs))
+                return json.loads(answer['content'][0]['text'])
+            adb.reset_mock()
+            job = queue('phone_request',action='packages')
+            self.assertEqual(job['status'],'awaiting_local_approval')
+            adb.assert_not_awaited()
+            self.assertEqual(queue('phone_request',action='boot_status')['status'],'busy')
+            self.assertIn('error',action('approve',id='invalid'))
+            adb.side_effect = None
+            adb.return_value = 'package:com.example.test'
+            self.assertEqual(action('approve',id=job['id'])['packages'],['com.example.test'])
+            self.assertIn('error',action('approve',id=job['id']))
+            self.assertEqual(queue('phone_result',request_id=job['id'])['status'],'ok')
+            adb.reset_mock()
+            job=queue('phone_request',action='uninstall',value='com.example.test')
+            self.assertEqual(action('reject',id=job['id'])['status'],'declined')
+            adb.assert_not_awaited()
+            self.assertIn('invalid',queue('phone_request',action='launch',value='com.test;id')['status'])
+            self.assertIn('error',action('local',op='pull',value='Download/../private'))
+            self.assertIn('error',action('local',op='install',value='../bad.apk'))
+            job=queue('phone_request',action='launch',value='com.example.test')
+            app.controls.pending['expires']=0
+            self.assertIn('error',action('approve',id=job['id']))
+            adb.assert_not_awaited()
+            adb.side_effect = ['package:com.example.test','Success']
+            job=queue('phone_request',action='uninstall',value='com.example.test')
+            self.assertEqual(action('approve',id=job['id'])['status'],'ok')
+            adb.assert_awaited_with('-s',address,'uninstall','--user','0','com.example.test',timeout=90)
             adb.return_value = 'ApplicationExitInfo #0:\n process=com.vkontakte.android reason=4 (CRASH) secret'
             adb.side_effect = None
             events = rpc('tools/call',dict(name='vk_exit_reasons',arguments={}))

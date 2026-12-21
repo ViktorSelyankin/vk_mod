@@ -1,5 +1,6 @@
 """VK Phone. One interactive session, loopback only."""
 import asyncio
+import controls
 import ipaddress
 import os
 from pathlib import Path
@@ -41,13 +42,13 @@ def endpoint(value):
     return f'{addr}:{int(port)}'
 
 
-async def adb(*args, pin=None, missing_ok=False):
+async def adb(*args, pin=None, missing_ok=False, timeout=12):
     proc = await asyncio.create_subprocess_exec(
         str(ADB), *args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL, env=dict(os.environ, ADB_MDNS_AUTO_CONNECT='0'))
     try:
         out, _ = await asyncio.wait_for(proc.communicate(
-            ((pin or '')+'\n').encode()), 12)
+            ((pin or '')+'\n').encode()), timeout)
     finally:
         if proc.returncode is None:
             proc.kill()
@@ -109,9 +110,35 @@ async def vk_exit_reasons() -> dict:
         return {'reason_codes':codes[:8], 'status':'ok' if codes else 'no_matching_records'}
 
 
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True))
+async def phone_request(action: controls.Action, value: str = '') -> dict:
+    """Queue one operation for local approval. Packages, boot_status and preflight need no value. Preflight reports the foreground package ID, build, debuggable flag, VK package presence and free space.
+    Launch, stop_app and uninstall use a package ID. Install takes an APK filename
+    already placed in Send by the owner. Uninstall deletes local data for user 0.
+    Check phone_result after approval. No files or screen contents returned."""
+    async with lock:
+        if not target or closing:
+            return {'status':'offline'}
+        try:
+            return controls.request(action,value)
+        except (ValueError,OSError):
+            return {'status':'invalid_request_or_missing_file'}
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
+async def phone_result(request_id: str) -> dict:
+    """Read the result of a specific phone_request in this session."""
+    async with lock:
+        job = controls.current()
+        if job and job['id']==request_id:
+            return {'status':'awaiting_local_approval'}
+        return controls.finished.get(request_id,{'status':'unknown'})
+
+
 async def shutdown():
     global closing, target, tunnel
     closing = True
+    controls.clear()
     if tunnel and tunnel.poll() is None:
         tunnel.terminate()
         try:
@@ -137,6 +164,14 @@ async def command(d):
         return {'message':await shutdown()}
     if closing:
         raise ValueError
+    if action == 'pending':
+        return {'job':controls.current()}
+    if action in ('approve','reject','local'):
+        if not target:
+            raise RuntimeError('Сначала подключите телефон.')
+        if action=='local':
+            return await controls.execute(d['op'],d.get('value',''),adb,target)
+        return await controls.decide(d['id'],action=='approve',adb,target)
     if action == 'pair' and not target:
         pin = d['pin']
         if not re.fullmatch('[0-9]{6}',pin):
@@ -187,7 +222,9 @@ async def panel(request):
             result = await command(await request.json())
     except (ValueError,TypeError,KeyError,AttributeError):
         result = {'error':'Проверьте поля и порядок шагов. Для смены телефона начните новый сеанс.'}
-    except (OSError,TimeoutError):
+    except TimeoutError:
+        result = {'error':'Истекло время ожидания. Проверьте результат на телефоне перед повтором.'}
+    except OSError:
         result = {'error':'Проверьте установку ADB и клиента туннеля, Wi-Fi и порты.'}
     except RuntimeError as err:
         result = {'error':str(err)}
