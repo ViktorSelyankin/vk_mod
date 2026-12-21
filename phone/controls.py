@@ -1,5 +1,6 @@
 """Approved package management and local-only interactive controls."""
 import asyncio
+import exports
 import os
 from pathlib import Path
 import re
@@ -9,8 +10,10 @@ import time
 from typing import Literal
 
 ROOT = Path(__file__).resolve().parent
-Action = Literal['packages', 'launch', 'stop_app', 'uninstall', 'install', 'boot_status', 'preflight']
-LABEL = {'preflight':'Передать имя и сборку открытого приложения, флаг отладки, наличие пакета VK и свободное место',
+Action = Literal['packages', 'launch', 'stop_app', 'uninstall', 'install', 'boot_status', 'preflight', 'export_apk', 'screenshot']
+LABEL = {'export_apk':'Сохранить APK и все части в Received на ПК',
+         'screenshot':'Сохранить один снимок всего экрана с уведомлениями в Received на ПК',
+         'preflight':'Передать имя и сборку открытого приложения, флаг отладки, наличие пакета VK и свободное место',
          'packages':'Список пользовательских пакетов', 'launch':'Открыть',
          'stop_app':'Принудительно остановить', 'uninstall':'Удалить приложение и его данные',
          'install':'Установить APK из папки Send', 'boot_status':'Версия прошивки, состояние загрузчика и ADB',
@@ -37,7 +40,7 @@ def local_file(name):
 def validate(op, value):
     if not isinstance(value,str) or op not in LABEL:
         raise ValueError
-    if op in ('launch','stop_app','uninstall'):
+    if op in ('launch','stop_app','uninstall','export_apk'):
         if not PACKAGE.fullmatch(value) or len(value)>220:
             raise ValueError
     elif op in ('install','push'):
@@ -145,13 +148,15 @@ async def execute(op, value, adb, target):
             raw = await shell('getprop',prop)
             props[prop] = raw if re.fullmatch(r'[A-Za-z0-9 ._+/-]{1,120}',raw) else None
         return dict(status='ok',adb_uid_is_root=(await shell('id','-u'))=='0',properties=props)
-    if op in ('packages','stop_app','uninstall'):
+    if op in ('packages','stop_app','uninstall','export_apk'):
         packages = sorted({line[8:] for line in (await shell('pm','list','packages','-3','--user','0')).splitlines()
                            if line.startswith('package:') and PACKAGE.fullmatch(line[8:])})
         if op=='packages':
             return dict(status='ok',packages=packages)
         if value not in packages:
             raise RuntimeError('Пакет отсутствует среди пользовательских приложений основного профиля.')
+    if op in ('export_apk','screenshot'):
+        return await exports.export(ROOT,op,value,adb,target)
     if op=='uninstall':
         out = await adb(*args,'uninstall','--user','0',value,timeout=90)
     elif op=='install':

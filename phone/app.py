@@ -45,7 +45,7 @@ def endpoint(value):
     return f'{addr}:{int(port)}'
 
 
-async def adb(*args, pin=None, missing_ok=False, timeout=12):
+async def adb(*args, pin=None, binary=False, missing_ok=False, timeout=12):
     proc = await asyncio.create_subprocess_exec(
         str(ADB), *args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL, env=dict(os.environ, ADB_MDNS_AUTO_CONNECT='0'))
@@ -58,7 +58,7 @@ async def adb(*args, pin=None, missing_ok=False, timeout=12):
             await proc.wait()
     if proc.returncode and not (missing_ok and proc.returncode == 1 and not out.strip()):
         raise RuntimeError('Проверьте Wi-Fi, разрешение отладки и порт на телефоне.')
-    return out.decode('utf-8','replace').strip()
+    return out if binary else out.decode('utf-8','replace').strip()
 
 
 def field(pattern, data):
@@ -118,6 +118,8 @@ async def phone_request(action: controls.Action, value: str = '') -> dict:
     """Queue one operation for local approval. Packages, boot_status and preflight need no value. Preflight reports the foreground package ID, build, debuggable flag, VK package presence and free space.
     Launch, stop_app and uninstall use a package ID. Install takes an APK filename
     already placed in Send by the owner. Uninstall deletes local data for user 0.
+    export_apk takes a user package ID. screenshot takes no value and captures one full screen.
+    Both save only on the PC in Received. Only metadata is shared.
     Check phone_result after approval. No files or screen contents returned."""
     async with lock:
         if not target or closing:
