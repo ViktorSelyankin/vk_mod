@@ -5,3 +5,4 @@ platform-tools/
 *.log
 .env*
 __pycache__/
+.vk-conda/
