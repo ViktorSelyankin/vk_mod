@@ -7,7 +7,7 @@ import zlib
 from loguru import logger
 logger.remove()
 from androguard.core.axml import AXMLPrinter
-from manifest import FLAGS, REMOVE
+from manifest import FLAGS, REMOVE, PRIVATE
 from dex import Dex
 from build import EXTRA
 from collections import Counter
@@ -59,7 +59,32 @@ def check_panel(filename,data):
             'ads promo friends groups groups music music music apps apps shops authors')
         check(found==Counter(expected.split()),found)
 
-def verify(path):
+def check_privacy(d, primary):
+    tracker = 'Lcom/my/tracker/MyTracker;'
+    config = 'Lcom/my/tracker/MyTrackerConfig;'
+    app = 'Lio/appmetrica/analytics/AppMetricaConfig$Builder;'
+    reporter = 'Lio/appmetrica/analytics/ReporterConfig$Builder;'
+    targets = {tracker: 'setTrackingEnvironmentEnabled setTrackingLaunchEnabled setTrackingLocationEnabled setTrackingPreinstallEnabled setTrackingPreinstallThirdPartyEnabled setAutotrackingPurchaseEnabled'} if primary else {
+        app: 'withDataSendingEnabled withAdvIdentifiersTracking withLocationTracking withAppOpenTrackingEnabled withSessionsAutoTrackingEnabled withRevenueAutoTrackingEnabled withCrashReporting withNativeCrashReporting withAnrMonitoring',
+        reporter: 'withDataSendingEnabled'}
+    definitions = {key:off for key,off,_,_ in d.defined(lambda c,f:c in targets or c==config)}
+    for cls,names in targets.items():
+        key = (cls,'initTracker','VLL') if primary else (cls,'build','L')
+        pos = definitions[key]+16
+        expected = bytearray()
+        if primary:
+            getter = (tracker,'getTrackerConfig','L')
+            check(getter in definitions, getter)
+            expected.extend(struct.pack('<4H',0x71,d.methods.index(getter),0,0x0c))
+        expected.extend(b'\x12\x01')  # const/4 v1, false
+        for name in names.split():
+            setter = (config if primary else cls,name,'LZ')
+            check(setter in definitions, setter)
+            expected.extend(struct.pack('<3H',0x206e,d.methods.index(setter),0x10 if primary else 0x12))
+        check(d.data[pos:pos+len(expected)]==expected, 'SDK startup '+cls)
+
+
+def verify(path, private=False):
     attr = '{http://schemas.android.com/apk/res/android}'
     with zipfile.ZipFile(path) as apk:
         check(apk.testzip() is None, 'ZIP CRC')
@@ -70,6 +95,10 @@ def verify(path):
         for name,value in FLAGS.items():
             check([x.get(attr+'value') for x in tags if x.get(attr+'name')==name]==[str(value).lower()],name)
         panel='classes22.dex' in apk.namelist()
+        if private:
+            check(panel, 'private requires panel')
+            declared = {x.get(attr+'name') for x in root if x.tag.startswith('uses-permission')}
+            check(not PRIVATE.intersection(declared), 'sensitive permissions')
         count = methods = 0
         for item in apk.infolist():
             if item.compress_type == 0:
@@ -84,6 +113,8 @@ def verify(path):
             count += 1
             if item.filename in ('classes.dex','classes11.dex'):
                 d = Dex(data)
+                if panel:
+                    check_privacy(d, item.filename=='classes.dex')
                 for (cls,name,proto),off,_,_ in d.defined(lambda c,f:c in
                     ('Lcom/my/tracker/MyTracker;','Lio/appmetrica/analytics/AppMetrica;')):
                     if (panel and name in EXTRA) or name.startswith(('track','report','pauseSession','resumeSession','sendEventsBuffer')):
@@ -104,4 +135,9 @@ def verify(path):
         print(f'OK: ZIP, manifest, alignment, {count} DEX checksums, {methods} SDK methods, feed patches, panel={panel}')
 
 if __name__ == '__main__':
-    verify(sys.argv[1])
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument('apk')
+    parser.add_argument('--private',action='store_true')
+    args = parser.parse_args()
+    verify(args.apk, args.private)

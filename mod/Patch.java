@@ -32,6 +32,16 @@ public class Patch {
     static BuilderInstruction flag(String name,int reg){
         return new BuilderInstruction21c(SGET_BOOLEAN,reg,new ImmutableFieldReference(MOD,name,"Z"));
     }
+    static final String APP="Lio/appmetrica/analytics/AppMetricaConfig$Builder;";
+    static final String REPORT="Lio/appmetrica/analytics/ReporterConfig$Builder;";
+    static final String TRACKER="Lcom/my/tracker/MyTracker;";
+    static final String CONFIG="Lcom/my/tracker/MyTrackerConfig;";
+    static final List<String> APP_FLAGS=List.of("withDataSendingEnabled","withAdvIdentifiersTracking",
+        "withLocationTracking","withAppOpenTrackingEnabled","withSessionsAutoTrackingEnabled",
+        "withRevenueAutoTrackingEnabled","withCrashReporting","withNativeCrashReporting","withAnrMonitoring");
+    static final List<String> TRACK_FLAGS=List.of("setTrackingEnvironmentEnabled","setTrackingLaunchEnabled",
+        "setTrackingLocationEnabled","setTrackingPreinstallEnabled","setTrackingPreinstallThirdPartyEnabled",
+        "setAutotrackingPurchaseEnabled");
     static int hits;
     static Method edit(Method m){
         String cls=m.getDefiningClass(), name=m.getName();
@@ -42,7 +52,9 @@ public class Patch {
         boolean legacy=cls.equals("Lcom/vk/dto/newsfeed/entries/a;")&&name.equals("a");
         boolean privacy=cls.equals("Lio/appmetrica/analytics/AppMetrica;")&&
             Arrays.asList("setAdvIdentifiersTracking","setDataSendingEnabled","setLocationTracking").contains(name);
-        if(!(main||app||modern||legacy||privacy))return m;
+        boolean builder=(cls.equals(APP)||cls.equals(REPORT))&&name.equals("build");
+        boolean tracker=cls.equals(TRACKER)&&name.equals("initTracker");
+        if(!(main||app||modern||legacy||privacy||builder||tracker))return m;
         MutableMethodImplementation code=new MutableMethodImplementation(m.getImplementation());
         int regs=code.getRegisterCount();
         List<BuilderInstruction> ins=code.getInstructions();
@@ -50,6 +62,23 @@ public class Patch {
             if(!m.getParameterTypes().isEmpty()||regs>16)throw new IllegalStateException(name);
             code.addInstruction(main?1:0,new BuilderInstruction35c(INVOKE_STATIC,1,regs-1,0,0,0,0,
                 new ImmutableMethodReference(MOD,"attach",Collections.singletonList("Ljava/lang/Object;"),"V")));
+        }else if(builder||tracker){
+            // Before build() or tracker startup, using only locals and the builder receiver.
+            if(tracker ? regs!=6 || m.getParameterTypes().size()!=2 :
+                         regs!=3 || !m.getParameterTypes().isEmpty())throw new IllegalStateException(cls);
+            int i=0;
+            if(tracker){
+                code.addInstruction(i++,new BuilderInstruction35c(INVOKE_STATIC,0,0,0,0,0,0,
+                    new ImmutableMethodReference(TRACKER,"getTrackerConfig",List.of(),CONFIG)));
+                code.addInstruction(i++,new BuilderInstruction11x(MOVE_RESULT_OBJECT,0));
+            }
+            code.addInstruction(i++,new BuilderInstruction11n(CONST_4,1,0));
+            String owner=tracker?CONFIG:cls;
+            List<String> flags=tracker?TRACK_FLAGS:(cls.equals(APP)?APP_FLAGS:List.of("withDataSendingEnabled"));
+            for(String flag:flags){
+                code.addInstruction(i++,new BuilderInstruction35c(INVOKE_VIRTUAL,2,tracker?0:2,1,0,0,0,
+                    new ImmutableMethodReference(owner,flag,List.of("Z"),owner)));
+            }
         }else if(privacy){
             if(regs!=2||!m.getParameterTypes().toString().equals("[Z]"))throw new IllegalStateException(name);
             code.addInstruction(0,new BuilderInstruction11n(CONST_4,1,0));
@@ -93,7 +122,7 @@ public class Patch {
             DexPool pool=new DexPool(src.getOpcodes());
             for(ClassDef c:src.getClasses()){
                 String t=c.getType();
-                if(Arrays.asList("Lcom/vkontakte/android/MainActivity;","Lcom/vkontakte/android/VKApplication;",
+                if(Arrays.asList(APP,REPORT,TRACKER,"Lcom/vkontakte/android/MainActivity;","Lcom/vkontakte/android/VKApplication;",
                     "Lcom/vk/dto/newsfeed/entries/a;","Lxsna/dmh0;","Lio/appmetrica/analytics/AppMetrica;").contains(t)){
                     List<Method> methods=new ArrayList<>();
                     for(Method m:c.getMethods())methods.add(edit(m));
@@ -104,6 +133,6 @@ public class Patch {
             }
             var store=new org.jf.dexlib2.writer.io.FileDataStore(new File(file+".new")); try {pool.writeTo(store);} finally {store.close();}
         }
-        if(hits!=7)throw new IllegalStateException("hook count "+hits);
+        if(hits!=10)throw new IllegalStateException("hook count "+hits);
     }
 }

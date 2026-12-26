@@ -1,4 +1,4 @@
-"""Compile the UI and rewrite the four pinned VK dex files using JDK 21."""
+"""Compile the UI and rewrite the five pinned VK dex files using JDK 21."""
 from pathlib import Path
 import tempfile
 import os
@@ -42,7 +42,9 @@ def compile_mod(apk):
         run(*compiler,'-1.8','-cp',android,source/'Panel.java')
         run('-cp',r8,'com.android.tools.r8.D8','--min-api','28','--lib',android,
             '--output',work,*sorted((root/'vkmod').glob('*.class')))
-        files = [root/f'classes{i}.dex' for i in (6,11,12,15)]
+        primary = root/'primary'
+        primary.mkdir()
+        files = [primary/'classes.dex'] + [root/f'classes{i}.dex' for i in (6,11,12,15)]
         for f in files:
             f.write_bytes(apk.read(f.name))
         run('-cp',cp,'Patch',*files)

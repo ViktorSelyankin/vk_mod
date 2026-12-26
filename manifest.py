@@ -13,7 +13,14 @@ FLAGS = {
     'google_analytics_adid_collection_enabled': False,
 }
 
-def patch(data):
+PRIVATE = {'android.permission.' + permission for permission in (
+    'ACCESS_COARSE_LOCATION', 'ACCESS_FINE_LOCATION', 'ACCESS_MEDIA_LOCATION',
+    'READ_CONTACTS', 'WRITE_CONTACTS', 'READ_CALENDAR', 'WRITE_CALENDAR',
+    'READ_PHONE_NUMBERS', 'READ_PHONE_STATE', 'GET_ACCOUNTS', 'ACTIVITY_RECOGNITION',
+)} | {'android.gms.permission.ACTIVITY_RECOGNITION'}
+
+def patch(data, private=False):
+    blocked = REMOVE | PRIVATE if private else REMOVE
     pool_size, count, styles, flags, start = unpack_from('<5I', data, 12)
     if styles or flags or start != 28 + count*4:
         raise ValueError('Unexpected string pool')
@@ -41,15 +48,15 @@ def patch(data):
         pos += size
         if kind == 0x102:
             tag = strings[unpack_from('<I',chunk,20)[0]]
-            if tag in ('uses-permission','meta-data'):
+            if tag in ('uses-permission','uses-permission-sdk-23','meta-data'):
                 attrs = {strings[unpack_from('<I',chunk,i+4)[0]]:i
                          for i in range(36,len(chunk),20)}
                 name = strings[unpack_from('<I',chunk,attrs['name']+16)[0]]
                 end = data[pos:pos+24]
-                if name in REMOVE or name == 'com.facebook.sdk.AutoLogAppEventsEnabled':
+                if name in blocked or name == 'com.facebook.sdk.AutoLogAppEventsEnabled':
                     if end[:4] != b'\x03\x01\x10\x00' or end[20:24]!=chunk[20:24]:
                         raise ValueError('Unexpected end tag')
-                    if name in REMOVE:
+                    if name in blocked:
                         removed.add(name)
                         pos += 24
                         continue
@@ -62,7 +69,7 @@ def patch(data):
                         result.extend(new+end)
                         added += 1
         result.extend(chunk)
-    if removed != REMOVE or added != len(FLAGS):
+    if removed != blocked or added != len(FLAGS):
         raise ValueError('Unexpected manifest')
     pack_into('<I',result,4,len(result))
     return result

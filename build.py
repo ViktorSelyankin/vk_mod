@@ -66,7 +66,9 @@ def colors(buf):
         replace(buf,pos+12,old+'ff','000000ff')
     return buf
 
-def build(source, output, reset, panel=False):
+def build(source, output, reset, panel=False, private=False):
+    if private and not panel:
+        raise ValueError("--private requires --panel")
     if hashlib.sha256(source.read_bytes()).hexdigest()!=SHA:
         raise ValueError('Expected VK 10.3 build 63231 with matching SHA-256')
     if panel and reset:
@@ -84,7 +86,7 @@ def build(source, output, reset, panel=False):
                 continue
             data = bytearray(patches[name] if name in patches else src.read(info))
             if name == 'AndroidManifest.xml':
-                data = manifest.patch(data)
+                data = manifest.patch(data, private)
             elif name == 'resources.arsc':
                 data = colors(data)
             elif name in ('classes.dex','classes11.dex'):
@@ -112,5 +114,6 @@ if __name__ == '__main__':
     args.add_argument('output',type=Path)
     args.add_argument('--reset-local-history',action='store_true')
     args.add_argument('--panel', action='store_true')
+    args.add_argument('--private', action='store_true', help='Remove extra sensitive permissions from the panel build')
     opt = args.parse_args()
-    build(opt.source,opt.output,opt.reset_local_history,opt.panel)
+    build(opt.source,opt.output,opt.reset_local_history,opt.panel,opt.private)
